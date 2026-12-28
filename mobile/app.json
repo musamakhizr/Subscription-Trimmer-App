@@ -2,11 +2,11 @@
   "expo": {
     "name": "Subscription Trimmer",
     "slug": "subscription-trimmer",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
-    "backgroundColor": "#d9f5e8",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#bfeed9",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.portfolioapps.subscriptiontrimmer"
@@ -23,7 +23,21 @@
     },
     "plugins": [
       "expo-font",
-      "expo-sqlite"
-    ]
+      "expo-sqlite",
+      "expo-router",
+      "expo-sharing",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/android-icon-foreground.png",
+          "imageWidth": 220,
+          "backgroundColor": "#bfeed9"
+        }
+      ]
+    ],
+    "scheme": "subscriptiontrimmer",
+    "experiments": {
+      "typedRoutes": true
+    }
   }
 }

@@ -1,5 +1,8 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { migrate } from '../kit/data/database';
+import { EXAMPLES } from './examples';
+
 export const DATABASE_NAME = 'subscription-trimmer.db';
 
 /**
@@ -25,14 +28,28 @@ const MIGRATIONS = [
      ('Spotify', 350, 'month', date('now', 'localtime', '-5 days'), date('now', 'localtime')),
      ('Web address', 4800, 'year', date('now', 'localtime', '-200 days'), date('now', 'localtime', '-3 days')),
      ('Photo editor', 900, 'month', date('now', 'localtime', '-26 days'), NULL);`,
+
+  // Version 2 knows what a subscription is for. The names are the ones that leave no doubt.
+  `ALTER TABLE subscriptions ADD COLUMN category TEXT NOT NULL DEFAULT 'other'
+     CHECK (category IN ('video', 'music', 'sport', 'apps', 'internet', 'reading', 'other'));
+   UPDATE subscriptions SET category = CASE
+     WHEN name LIKE '%netflix%' OR name LIKE '%youtube%' THEN 'video'
+     WHEN name LIKE '%spotify%' THEN 'music'
+     WHEN name LIKE '%gym%' THEN 'sport'
+     WHEN name = 'Web address' THEN 'internet'
+     WHEN name = 'Photo editor' THEN 'apps'
+     ELSE 'other' END;
+
+   -- One row while the app may hold invented examples: only after a new installation.
+   CREATE TABLE examples (id INTEGER PRIMARY KEY CHECK (id = 1));`,
 ];
 
+/** What the person has written. For backup, restore and delete. */
+export const TABLES = ['subscriptions', 'examples'];
+
 export async function prepareDatabase(db: SQLiteDatabase): Promise<void> {
-  const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
-  for (let version = row?.user_version ?? 0; version < MIGRATIONS.length; version++) {
-    await db.withTransactionAsync(async () => {
-      await db.execAsync(MIGRATIONS[version]!);
-      await db.execAsync(`PRAGMA user_version = ${version + 1}`);
-    });
-  }
+  const before = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+  await migrate(db, MIGRATIONS);
+  // Only a new installation gets examples. Whoever used version 1 keeps exactly what they had.
+  if (!before?.user_version) await db.withTransactionAsync(() => db.execAsync(EXAMPLES));
 }

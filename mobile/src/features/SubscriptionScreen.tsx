@@ -1,137 +1,135 @@
-import { useSQLiteContext } from 'expo-sqlite';
-import { useEffect, useState } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import ExternalLink from 'lucide-react-native/icons/external-link';
+import Pencil from 'lucide-react-native/icons/pencil';
+import Repeat from 'lucide-react-native/icons/repeat';
+import { useState } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 
-import * as repository from '../data/subscriptionRepository';
-import { useWriteQueue } from '../data/useWriteQueue';
+import { cancelGuide, GUIDES_CHECKED_ON } from '../domain/cancelGuides';
+import { CATEGORY_NAMES } from '../domain/categories';
+import { describeWait, savedSoFar } from '../domain/charges';
+import { formatDay } from '../domain/dates';
 import { formatRupees } from '../domain/money';
-import { sortForReview, summarize, yearlyCost, type NewSubscription, type Subscription } from '../domain/subscriptions';
-import { colors, radius } from '../theme';
-import { Button } from '../ui/Button';
-import { Card } from '../ui/Card';
-import { Screen } from '../ui/Screen';
-import { Text } from '../ui/Text';
-import { UndoBar } from '../ui/UndoBar';
-import { NewSubscriptionForm } from './NewSubscriptionForm';
-import { StatementCard } from './StatementCard';
-import { SubscriptionCard } from './SubscriptionCard';
-import { useToday } from './useToday';
+import { describeLastUse, isUnused, nextCharge, yearlyCost, type Subscription } from '../domain/subscriptions';
+import { Button, IconButton } from '../kit/components/Button';
+import { Card } from '../kit/components/Card';
+import { useToast } from '../kit/components/Feedback';
+import { Badge, Divider, ListRow } from '../kit/components/List';
+import { Screen } from '../kit/components/Screen';
+import { EmptyState } from '../kit/components/States';
+import { Text } from '../kit/components/Text';
+import { Trash } from '../kit/icons';
+import { useTheme } from '../kit/theme/ThemeProvider';
+import { radius, space } from '../kit/theme/tokens';
+import { SubscriptionForm } from './SubscriptionForm';
+import { useSubscriptions } from './useSubscriptions';
 
 export function SubscriptionScreen() {
-  const db = useSQLiteContext();
-  const today = useToday();
-  const { enqueue, problem } = useWriteQueue();
-  const [items, setItems] = useState<Subscription[] | null>(null);
-  const [justCancelled, setJustCancelled] = useState<Subscription | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const router = useRouter();
+  const { colors } = useTheme();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { items, today, use, cancel, startAgain, edit, remove } = useSubscriptions();
+  const [editing, setEditing] = useState(false);
+  const back = () => (router.canGoBack() ? router.back() : router.replace('/list'));
 
-  /** Does the work, then shows what the database holds now. */
-  function change(work: () => Promise<unknown>) {
-    setNotice(null);
-    enqueue(async () => {
-      await work();
-      setItems(await repository.listSubscriptions(db));
-    });
+  const item = items.find((one) => String(one.id) === id);
+  if (!item) {
+    return (
+      <Screen title="Subscription" onBack={back}>
+        <EmptyState icon={Repeat} title="It is not here any more" text="It was removed, or the link is old." action={{ label: 'All subscriptions', onPress: back }} />
+      </Screen>
+    );
   }
-
-  useEffect(() => {
-    enqueue(async () => setItems(await repository.listSubscriptions(db)));
-  }, [db, enqueue]);
-
-  if (!items) return <Screen problem={problem}>{null}</Screen>;
-
-  function add(item: NewSubscription) {
-    change(async () => {
-      if (!(await repository.addSubscription(db, item))) setNotice(`${item.name} is already in the list.`);
-    });
-  }
-
-  function startAgain(item: Subscription) {
-    change(async () => {
-      if (!(await repository.startAgain(db, item.id))) setNotice(`${item.name} is already in the list.`);
-    });
-  }
-
-  function openPage(link: string) {
-    setNotice(null);
-    Linking.openURL(link).catch(() => setNotice('The page could not be opened.'));
-  }
-
-  const summary = summarize(items, today);
-  const cancelled = items.filter((item) => item.cancelledOn);
+  const next = nextCharge(item, today);
 
   return (
-    <Screen
-      problem={problem ?? notice}
-      footer={
-        justCancelled ? (
-          <UndoBar
-            key={justCancelled.id}
-            message={`${justCancelled.name} is cancelled.`}
-            onUndo={() => {
-              startAgain(justCancelled);
-              setJustCancelled(null);
-            }}
-            onExpire={() => setJustCancelled(null)}
-          />
-        ) : null
-      }
-    >
-      <Text variant="title" accessibilityRole="header" style={{ color: colors.onBackground }}>Subscription trimmer</Text>
-      <View>
-        <Text variant="small" style={{ color: colors.muteOnBackground }}>You pay every month</Text>
-        <Text testID="per-month" variant="huge" adjustsFontSizeToFit numberOfLines={1} style={{ color: colors.onBackground }}>
-          {formatRupees(summary.perMonth)}
-        </Text>
-        <Text testID="per-year" variant="small" style={{ color: colors.muteOnBackground }}>{formatRupees(summary.perYear)} in a year</Text>
-      </View>
+    <>
+      <Screen
+        title={item.name}
+        subtitle={CATEGORY_NAMES[item.category]}
+        onBack={back}
+        actions={
+          <>
+            {item.cancelledOn ? null : <IconButton icon={Pencil} label="Change it" on="hero" onPress={() => setEditing(true)} />}
+            <IconButton
+              icon={Trash}
+              label="Remove from the list"
+              on="hero"
+              onPress={() => {
+                back();
+                void remove(item);
+              }}
+            />
+          </>
+        }
+        hero={
+          <View style={{ marginTop: space.s }}>
+            <Text testID="price" variant="huge" color={colors.onHero} adjustsFontSizeToFit numberOfLines={1}>{formatRupees(item.price)}</Text>
+            <Text color={colors.onHeroMute}>{item.cycle === 'year' ? 'a year' : `a ${item.cycle}, ${formatRupees(yearlyCost(item))} in a year`}</Text>
+          </View>
+        }
+      >
+        {item.cancelledOn ? (
+          <Card title={`Cancelled on ${formatDay(item.cancelledOn)}`}>
+            <ListRow title="You save in a year" value={formatRupees(yearlyCost(item))} valueColor={colors.good} />
+            <Divider />
+            <ListRow testID="saved-so-far" title="Saved until today" detail="Charges that did not come any more" value={formatRupees(savedSoFar(item, today))} valueColor={colors.good} />
+            <Button kind="quiet" label="Start it again" onPress={() => void startAgain(item)} />
+          </Card>
+        ) : (
+          <>
+            <Card>
+              <ListRow
+                title={describeLastUse(item.lastUsed, today)}
+                detail={isUnused(item, today) ? 'Do you still need it?' : undefined}
+                below={<Badge label={isUnused(item, today) ? 'Not used' : 'In use'} tone={isUnused(item, today) ? 'bad' : 'good'} />}
+              />
+              {item.lastUsed === today ? null : <Button kind="quiet" label="I used it today" onPress={() => void use(item)} />}
+              <Divider />
+              <ListRow testID="next-charge" title="Next charge" detail={describeWait(next, today)} value={formatDay(next)} />
+            </Card>
+            <CancelCard item={item} before={formatDay(next)} onCancelled={() => void cancel(item)} />
+          </>
+        )}
+      </Screen>
+      <SubscriptionForm
+        open={editing}
+        today={today}
+        item={item}
+        onClose={() => setEditing(false)}
+        onSave={(changed) => {
+          setEditing(false);
+          void edit(item.id, changed);
+        }}
+      />
+    </>
+  );
+}
 
-      {summary.unused > 0 ? (
-        <View style={styles.saving}>
-          <Text testID="saving" variant="heading" style={{ color: '#fff' }}>Save {formatRupees(summary.unusedPerYear)} a year</Text>
-          <Text style={{ color: '#ffe3e7' }}>
-            {summary.unused === 1 ? '1 subscription was' : `${summary.unused} subscriptions were`} not used for 30 days.
-          </Text>
+function CancelCard({ item, before, onCancelled }: { item: Subscription; before: string; onCancelled: () => void }) {
+  const { colors } = useTheme();
+  const toast = useToast();
+  const { service, steps, after, link } = cancelGuide(item.name);
+  return (
+    <Card title="How to cancel">
+      <Text>{`Cancel before ${before}, or it is charged again.`}</Text>
+      {steps.map((step, index) => (
+        <View key={step} style={styles.step}>
+          <View style={[styles.number, { backgroundColor: colors.linkSoft }]}>
+            <Text variant="small" color={colors.link} style={{ fontWeight: '700' }}>{index + 1}</Text>
+          </View>
+          <Text style={{ flex: 1 }}>{step}</Text>
         </View>
-      ) : null}
-
-      {items.length === cancelled.length ? <Card><Text>No running subscriptions.</Text></Card> : null}
-      {sortForReview(items, today).map((item) => (
-        <SubscriptionCard
-          key={item.id}
-          item={item}
-          today={today}
-          onUsed={() => change(() => repository.markUsed(db, item.id, today))}
-          onOpen={openPage}
-          onCancelled={() => {
-            change(() => repository.markCancelled(db, item.id, today));
-            setJustCancelled(item);
-          }}
-          onRemove={() => change(() => repository.removeSubscription(db, item.id))}
-        />
       ))}
-
-      <StatementCard known={items} today={today} onAdd={add} />
-      <NewSubscriptionForm today={today} onAdd={add} />
-
-      {cancelled.length > 0 ? (
-        <Card style={{ gap: 8 }}>
-          <Text variant="heading">Cancelled</Text>
-          <Text testID="saved" variant="small">You save {formatRupees(summary.savedPerYear)} a year.</Text>
-          {cancelled.map((item) => (
-            <View key={item.id} style={styles.row}>
-              <Text style={{ flex: 1 }} numberOfLines={1}>{item.name}</Text>
-              <Text variant="small">{formatRupees(yearlyCost(item))}</Text>
-              <Button label="Start again" kind="link" small accessibilityLabel={`Start ${item.name} again`} onPress={() => startAgain(item)} />
-            </View>
-          ))}
-        </Card>
-      ) : null}
-    </Screen>
+      <Text variant="small" mute>{after}</Text>
+      {service ? <Text variant="small" mute>{`Steps from the ${service} help page, read on ${formatDay(GUIDES_CHECKED_ON)}.`}</Text> : null}
+      {link ? <Button kind="quiet" icon={ExternalLink} label="Open the page" onPress={() => Linking.openURL(link).catch(() => toast({ tone: 'bad', text: 'The page could not be opened.' }))} /> : null}
+      <Button label="I cancelled it" onPress={onCancelled} />
+    </Card>
   );
 }
 
 const styles = StyleSheet.create({
-  saving: { backgroundColor: colors.pop, borderRadius: radius.card, padding: 16, gap: 4 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  step: { flexDirection: 'row', gap: space.m, alignItems: 'flex-start' },
+  number: { width: 26, height: 26, borderRadius: radius.s, alignItems: 'center', justifyContent: 'center' },
 });

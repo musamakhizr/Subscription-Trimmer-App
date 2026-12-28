@@ -7,6 +7,7 @@ const item = (change: Partial<Subscription> = {}): Subscription => ({
   name: 'City Gym',
   price: 1000,
   cycle: 'month',
+  category: 'sport',
   chargedOn: '2026-12-15',
   lastUsed: TODAY,
   cancelledOn: null,

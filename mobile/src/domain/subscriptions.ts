@@ -1,3 +1,4 @@
+import type { Category } from './categories';
 import { addDays, addMonths, daysBetween, type Day } from './dates';
 
 export type Cycle = 'week' | 'month' | 'year';
@@ -8,6 +9,7 @@ export type Subscription = {
   /** Whole rupees for one cycle. */
   price: number;
   cycle: Cycle;
+  category: Category;
   /** Any day on which it was or will be charged. The other days follow from it. */
   chargedOn: Day;
   lastUsed: Day | null;
